@@ -1,16 +1,16 @@
 <?php
 // =====================================================================
-//  _tests/check.php — render every page for many hosts, check the HTML
+//  tests/check.php — render every page for many hosts, check the HTML
 // ---------------------------------------------------------------------
 //  PHP isn't on PATH, so run it with Laragon's PHP from the project root:
-//    "E:/vlaragon/bin/php/php-8.3.30-Win32-vs16-x64/php.exe" _tests/check.php
+//    "E:/vlaragon/bin/php/php-8.3.30-Win32-vs16-x64/php.exe" tests/check.php
 //  Options:
 //    --dump=DIR    also save every rendered page into DIR (for diffing)
 //    --dump-only   only save pages, skip the checks
 //  Exit code 0 = all checks passed, 1 = something failed.
 // =====================================================================
 
-$root = dirname(__DIR__);
+$root = dirname(__DIR__) . '/src';
 
 // Load the domain list the same way the site does.
 $_SERVER['HTTP_HOST'] = '';

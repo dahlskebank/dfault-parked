@@ -1,10 +1,10 @@
-// _tests/countdown.test.js — checks dfault.js without a browser.
-// Run from the project root:  node _tests/countdown.test.js
+// tests/countdown.test.js — checks dfault.js without a browser.
+// Run from the project root:  node tests/countdown.test.js
 const fs = require("fs");
 const path = require("path");
 const vm = require("vm");
 
-const src = fs.readFileSync(path.join(__dirname, "..", "dfault.js"), "utf8");
+const src = fs.readFileSync(path.join(__dirname, "..", "src", "dfault.js"), "utf8");
 let failures = 0;
 function check(ok, label) {
 	if (!ok) {

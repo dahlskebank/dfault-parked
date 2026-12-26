@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
 # =====================================================================
-#  _tests/probe.sh — check every .htaccess rule with real HTTP requests
+#  tests/probe.sh — check every .htaccess rule with real HTTP requests
 # ---------------------------------------------------------------------
-#  Local (default): copies the site to a temp folder and serves it with
-#  Laragon's Apache + PHP on its own port and config, so Laragon itself
-#  is never touched. Then fires curl requests and checks the answers.
-#    bash _tests/probe.sh
+#  Local (default): builds the site into _temp/probe/ (so _site/ is left
+#  alone) and serves it with Laragon's Apache + PHP on its own port and
+#  config, so Laragon itself is never touched. Then fires curl requests
+#  and checks the answers. Needs `npm install` once.
+#    bash tests/probe.sh
 #
 #  Live (after a deploy): read-only requests to the real server. Uses
 #  the IP from public DNS, so the Windows hosts file can't interfere.
-#    bash _tests/probe.sh --prod kiande.com
+#    bash tests/probe.sh --prod kiande.com
 #
 #  Exit code 0 = everything passed.
 # =====================================================================
@@ -18,7 +19,7 @@ APACHE="${APACHE:-E:/vlaragon/bin/apache/httpd-2.4.66-260223-Win64-VS18}"
 PHPDIR="${PHPDIR:-E:/vlaragon/bin/php/php-8.3.30-Win32-vs16-x64}"
 PORT="${PORT:-18765}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-WORK="$(cygpath -m "${TMPDIR:-/tmp}")/parked-probe"
+WORK="$(cygpath -m "$ROOT")/_temp/probe"
 BODY="$WORK/body.html"
 PROD_IP=""
 FAILS=0
@@ -64,9 +65,17 @@ has()   { if grep -qiE "$3" <<< "$2"; then pass "$1"; else fail "$1"; fi; }
 lacks() { if grep -qiE "$3" <<< "$2"; then fail "$1"; else pass "$1"; fi; }
 
 start_local() {
-	rm -rf "$WORK"; mkdir -p "$WORK/site"
-	# Copy the site without .git, then plant a fake .git/HEAD to prove it's blocked.
-	tar -C "$ROOT" --exclude=.git -cf - . | tar -C "$WORK/site" -xf -
+	rm -rf "$WORK"; mkdir -p "$WORK"
+	(cd "$ROOT" && npx --no-install @11ty/eleventy --quiet --output=_temp/probe/site) || { echo "Build failed"; exit 2; }
+	# The build must hold exactly the files git tracks in src/, nothing more.
+	if diff <(cd "$ROOT/src" && git ls-files | sort) <(cd "$WORK/site" && find . -type f | sed 's|^\./||' | sort); then
+		pass "build holds exactly the tracked files"
+	else
+		fail "build differs from src/ (see the lines above)"
+	fi
+	# Plant private files the build leaves out, to prove the .htaccess
+	# rules would still block them if one ever got uploaded.
+	mkdir -p "$WORK/site/_private" && echo "secret" > "$WORK/site/_private/notes.txt"
 	mkdir -p "$WORK/site/.git" && echo "ref: refs/heads/main" > "$WORK/site/.git/HEAD"
 	cat > "$WORK/httpd.conf" <<EOF
 ServerRoot "$APACHE"
@@ -88,6 +97,10 @@ TypesConfig conf/mime.types
 PidFile "$WORK/httpd.pid"
 ErrorLog "$WORK/error.log"
 DocumentRoot "$WORK/site"
+# Ignore .htaccess files above the site, e.g. one in E:/www.
+<Directory "/">
+	AllowOverride None
+</Directory>
 <Directory "$WORK/site">
 	AllowOverride All
 	Require all granted
@@ -118,7 +131,7 @@ else
 	start_local
 	trap stop_local EXIT
 fi
-IMG="$(cd "$ROOT/img" && ls | head -1)"
+IMG="$(cd "$ROOT/src/img" && ls | head -1)"
 # Production blocks .git, .env, .gitignore and .svn itself, with its own
 # 403 page, before our .htaccess runs. Live, those only need the 403.
 HOST_403_TEXT="Access Denied"; [ -n "$PROD_IP" ] && HOST_403_TEXT=""
@@ -143,13 +156,13 @@ expect "www + config.php"        http "www.$D" /config.php   403 "" "Access Deni
 expect "config.php blocked"      https "$D" /config.php      403 "" "Access Denied"
 expect "partials/ blocked"       https "$D" /partials/       403 "" "Access Denied"
 expect "partial file blocked"    https "$D" /partials/head.php 403 "" "Access Denied"
-expect "_docs blocked"           https "$D" /_docs/          403 "" "Access Denied"
-expect "_originals blocked"      https "$D" /_originals/     403 "" "Access Denied"
-expect "_tests blocked"          https "$D" /_tests/check.php 403 "" "Access Denied"
-# Static files too: in production nginx may serve these without asking Apache.
-expect "_docs file blocked"      https "$D" /_docs/2026-10-07-parked-refactor-design.md 403 "" "Access Denied"
-expect "_originals file blocked" https "$D" /_originals/img/kiande.png 403 "" "Access Denied"
-expect "_tests file blocked"     https "$D" /_tests/probe.sh 403 "" "Access Denied"
+expect "_private/ blocked"       https "$D" /_private/       403 "" "Access Denied"
+# A static file too: in production nginx may serve these without asking Apache.
+expect "_private file blocked"   https "$D" /_private/notes.txt 403 "" "Access Denied"
+# Project files live outside src/, so they never reach the web.
+for path in /README.md /LICENSE /package.json /eleventy.config.js /docs/ /tests/probe.sh /archive/ /src/config.php; do
+	expect "$path not online"    https "$D" "$path"          404 "" "Page Not Found"
+done
 expect "dot-path blocked by us"  https "$D" /.foo            403 "" "Access Denied"
 expect ".git blocked"            https "$D" /.git/HEAD       403 "" "$HOST_403_TEXT"
 expect ".gitignore blocked"      https "$D" /.gitignore      403 "" "$HOST_403_TEXT"

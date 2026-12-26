@@ -23,7 +23,8 @@ RewriteEngine On
 # ---------------------------------------------------------------------
 # config.php and partials/ only work when a page includes them.
 RewriteRule ^(config\.php|partials/) - [F]
-# Top-level names starting with "_" are private: _docs/, _originals/, _tests/.
+# Top-level names starting with "_" are private. The build leaves them out
+# of _site/; this blocks one that gets uploaded some other way.
 RewriteRule ^_ - [F]
 # Anything starting with a dot (.git/, .gitignore, .env ...), except
 # .well-known/, which certificate checks and security.txt use.
@@ -48,7 +49,8 @@ RewriteRule \.php$ - [R=404,L]
 
 # www.example.com/anything -> https://example.com/anything. One rule
 # covers every parked domain: %1 is whatever followed "www.", minus
-# any :port.
+# any :port. (On Domeneshop this never runs: www has its own server
+# there, which redirects by itself. It's a fallback for other hosts.)
 RewriteCond %{ENV:REDIRECT_STATUS} ^$
 RewriteCond %{HTTP_HOST} ^www\.([^:]+)(:\d+)?$ [NC]
 RewriteRule ^ https://%1%{REQUEST_URI} [R=301,L,NE]

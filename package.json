@@ -1,0 +1,14 @@
+{
+  "name": "dfault-parked",
+  "version": "0.1.0",
+  "private": true,
+  "description": "One \"coming soon\" page shared by all parked domains (plain PHP, copy-only Eleventy build)",
+  "license": "WTFPL",
+  "scripts": {
+    "watch": "eleventy --watch",
+    "build": "node scripts/clean.js && eleventy"
+  },
+  "devDependencies": {
+    "@11ty/eleventy": "^3.2.0"
+  }
+}
