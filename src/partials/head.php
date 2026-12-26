@@ -36,9 +36,12 @@ $description = $isKnown ? 'D-FAULT PARKED | Coming soon page for ' . $settings['
 // Values printed inside CSS are validated, because HTML escaping doesn't
 // protect anything there: image paths must look like /img/name.ext, and
 // colours must be 6-digit hex values.
-$bgImage = preg_match('#^/img/[\w.-]+$#', $settings['background_image']) ? $settings['background_image'] : '';
+$bgImage  = preg_match('#^/img/[\w.-]+$#', $settings['background_image']) ? $settings['background_image'] : '';
 $accent   = color_or($settings['accent'], $defaults['accent']);
 $gradient = gradient_or($settings['gradient'], $defaults['gradient']);
+
+// asset() adds ?v=, so link previews fetch a replaced image too.
+$shareImage = $bgImage !== '' ? 'https://' . $domain . asset($bgImage) : '';
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -70,7 +73,7 @@ $gradient = gradient_or($settings['gradient'], $defaults['gradient']);
 <?php endif; ?>
 		}
 	</style>
-<?php if ($settings['ga_id'] !== ''): ?>
+<?php if (!empty($settings['ga_id'])): ?>
 
 	<script async src="https://www.googletagmanager.com/gtag/js?id=<?= e(rawurlencode($settings['ga_id'])) ?>"></script>
 	<script>
@@ -87,13 +90,13 @@ $gradient = gradient_or($settings['gradient'], $defaults['gradient']);
 	<meta property="og:title" content="<?= e($settings['og_title']) ?>">
 	<meta property="og:description" content="<?= e($settings['og_description']) ?>">
 <?php if ($bgImage !== ''): ?>
-	<meta property="og:image" content="<?= e('https://' . $domain . $bgImage) ?>">
+	<meta property="og:image" content="<?= e($shareImage) ?>">
 <?php endif; ?>
 	<meta name="twitter:card" content="<?= $bgImage !== '' ? 'summary_large_image' : 'summary' ?>">
 	<meta name="twitter:title" content="<?= e($settings['og_title']) ?>">
 	<meta name="twitter:description" content="<?= e($settings['og_description']) ?>">
 <?php if ($bgImage !== ''): ?>
-	<meta name="twitter:image" content="<?= e('https://' . $domain . $bgImage) ?>">
+	<meta name="twitter:image" content="<?= e($shareImage) ?>">
 <?php endif; ?>
 <?php endif; ?>
 </head>

@@ -21,19 +21,25 @@ PORT="${PORT:-18765}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 WORK="$(cygpath -m "$ROOT")/_temp/probe"
 BODY="$WORK/body.html"
-PROD_IP=""
+PROD_IP="" # set by --prod: the bare domain's IP
+WWW_IP=""  # set by --prod: www has its own server, so its own IP
 FAILS=0
 
 pass() { printf 'ok    %s\n' "$1"; }
 fail() { printf 'FAIL  %s\n' "$1"; FAILS=$((FAILS + 1)); }
 
+# lookup <host> — the host's IP from public DNS, skipping the hosts file
+lookup() { nslookup -type=A "$1" 1.1.1.1 2>/dev/null | awk '/^Name:/{f=1} f&&/^Address/{print $2; exit}'; }
+
 # req <scheme> <host> <path> [curl args] — saves body to $BODY, prints "status location"
 req() {
 	local scheme="$1" host="$2" path="$3"; shift 3
 	if [ -n "$PROD_IP" ]; then
-		local port=443; [ "$scheme" = http ] && port=80
+		local port=443 ip="$PROD_IP"
+		[ "$scheme" = http ] && port=80
+		[ "$host" = "www.$D" ] && ip="$WWW_IP"
 		curl -s -o "$BODY" -w '%{http_code} %{redirect_url}' --max-time 15 \
-			--resolve "$host:$port:$PROD_IP" "$@" "$scheme://$host$path"
+			--resolve "$host:$port:$ip" "$@" "$scheme://$host$path"
 	else
 		curl -s -o "$BODY" -w '%{http_code} %{redirect_url}' --max-time 15 \
 			-H "Host: $host" "$@" "http://127.0.0.1:$PORT$path"
@@ -59,6 +65,15 @@ expect() {
 	if [ -n "$wantloc" ] && [ "$loc" != "$wantloc" ]; then fail "$label: redirects to '$loc', expected '$wantloc'"; return; fi
 	if [ -n "$wanttext" ] && ! grep -q "$wanttext" "$BODY"; then fail "$label: body lacks '$wanttext'"; return; fi
 	pass "$label"
+}
+
+# expect_www_live <path> — the host's own www redirect. It goes to https://
+# on some domains and to http:// on others (which then goes to https://).
+expect_www_live() {
+	local got loc
+	read -r got loc <<< "$(req http "www.$D" "$1")"
+	if [ "$got" = 301 ] && [ "${loc#http*://}" = "$D$1" ]; then pass "www redirects $1"
+	else fail "www redirects $1: got $got${loc:+ -> $loc}"; fi
 }
 
 has()   { if grep -qiE "$3" <<< "$2"; then pass "$1"; else fail "$1"; fi; }
@@ -108,19 +123,22 @@ DocumentRoot "$WORK/site"
 DirectoryIndex index.php
 EOF
 	"$APACHE/bin/httpd.exe" -f "$WORK/httpd.conf" &
+	HTTPD=$!
 	if ! curl -s -o /dev/null --retry 30 --retry-connrefused --retry-delay 1 "http://127.0.0.1:$PORT/"; then
 		echo "Apache did not start; see $WORK/error.log"; exit 2
 	fi
 }
 
 stop_local() {
+	# Interrupted while starting, httpd may not have written its PID file yet.
+	for _ in 1 2 3 4 5; do [ -f "$WORK/httpd.pid" ] || [ -z "$HTTPD" ] && break; sleep 1; done
 	[ -f "$WORK/httpd.pid" ] && taskkill //F //T //PID "$(cat "$WORK/httpd.pid")" > /dev/null 2>&1
 }
 
 if [ "${1:-}" = "--prod" ]; then
 	D="${2:?usage: probe.sh --prod <domain>}"
-	PROD_IP="$(nslookup -type=A "$D" 1.1.1.1 2>/dev/null | awk '/^Name:/{f=1} f&&/^Address/{print $2; exit}')"
-	[ -n "$PROD_IP" ] || { echo "Could not resolve $D"; exit 2; }
+	PROD_IP="$(lookup "$D")"; WWW_IP="$(lookup "www.$D")"
+	[ -n "$PROD_IP" ] && [ -n "$WWW_IP" ] || { echo "Could not resolve $D and www.$D"; exit 2; }
 	mkdir -p "$WORK"
 	SELF="https://$D"
 	echo "Live checks against $D ($PROD_IP)"
@@ -128,8 +146,10 @@ if [ "${1:-}" = "--prod" ]; then
 else
 	D="kiande.com"
 	SELF="https://$D"   # redirects always target https: nginx terminates TLS in production
-	start_local
+	# Trap first, so a start that fails or is interrupted is cleaned up too.
+	HTTPD=""
 	trap stop_local EXIT
+	start_local
 fi
 IMG="$(cd "$ROOT/src/img" && ls | head -1)"
 # Production blocks .git, .env, .gitignore and .svn itself, with its own
@@ -146,11 +166,25 @@ expect "missing .php"            https "$D" /nope.php        404 "" "Page Not Fo
 expect "bot probe wp-login"      https "$D" /wp-login.php    404 "" "Page Not Found"
 expect "bot probe xmlrpc"        https "$D" /xmlrpc.php      404 "" "Page Not Found"
 
-# www -> bare domain, path and query kept
-expect "www -> bare"             http "www.$D" /             301 "https://$D/"
-expect "www keeps path+query"    http "www.$D" "/a/b?c=1"    301 "https://$D/a/b?c=1"
-expect "www + blocked path"      http "www.$D" /.git/HEAD    403 "" "$HOST_403_TEXT"
-expect "www + config.php"        http "www.$D" /config.php   403 "" "Access Denied"
+# Extra text after the file name must not get around the rules above
+expect "bot probe wp-login/"     https "$D" /wp-login.php/   404 "" "Page Not Found"
+expect "missing .php + path"     https "$D" /nope.php/foo    404 "" "Page Not Found"
+expect "/index.php/foo -> /"     https "$D" /index.php/foo   301 "$SELF/"
+
+# www -> bare domain, path and query kept. Live, a separate server does
+# this before our .htaccess is involved, so only its redirect is checked.
+if [ -n "$PROD_IP" ]; then
+	for path in / "/a/b?c=1" /config.php; do expect_www_live "$path"; done
+else
+	expect "www -> bare"             http "www.$D" /             301 "https://$D/"
+	expect "www keeps path+query"    http "www.$D" "/a/b?c=1"    301 "https://$D/a/b?c=1"
+	expect "www keeps %20"           http "www.$D" "/a%20b"      301 "https://$D/a%20b"
+	expect "www keeps %23"           http "www.$D" "/a%23b"      301 "https://$D/a%23b"
+	expect "www keeps %25"           http "www.$D" "/a%25b"      301 "https://$D/a%25b"
+	expect "www keeps %20 in query"  http "www.$D" "/a?c=d%20e"  301 "https://$D/a?c=d%20e"
+	expect "www + blocked path"      http "www.$D" /.git/HEAD    403 "" "$HOST_403_TEXT"
+	expect "www + config.php"        http "www.$D" /config.php   403 "" "Access Denied"
+fi
 
 # Blocked paths
 expect "config.php blocked"      https "$D" /config.php      403 "" "Access Denied"

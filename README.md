@@ -30,7 +30,7 @@ To see the page locally, point a Laragon vhost at `_site/`.
 | `src/404.php` / `src/403.php` | Error pages (wired up in `.htaccess`) |
 | `src/partials/head.php` | Everything from `<!DOCTYPE>` to the page wrapper |
 | `src/partials/footer.php` | Footer, scripts, closing tags |
-| `src/partials/helpers.php` | `e()`, `asset()`, `color_or()`, `gradient_or()` |
+| `src/partials/helpers.php` | `e()`, `asset()`, `site_link()`, `color_or()`, `gradient_or()` |
 | `src/style.css` | All styles (no framework) |
 | `src/dfault.js` | The random "coming soon" countdown |
 | `src/favicon.ico` | The icon every domain shows |
@@ -49,6 +49,7 @@ PHP and Apache come from Laragon (not on PATH):
 ```bash
 "E:/vlaragon/bin/php/php-8.3.30-Win32-vs16-x64/php.exe" tests/check.php   # every page × 25 hosts
 node tests/countdown.test.js                                               # dfault.js
+node tests/build.test.js                                                   # what the build copies and leaves out
 bash tests/probe.sh                                                        # .htaccess on a throwaway Apache
 bash tests/probe.sh --prod kiande.com                                      # live server, read-only (after deploy)
 ```

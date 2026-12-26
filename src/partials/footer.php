@@ -4,19 +4,20 @@
 // =====================================================================
 /**
  * Set by config.php and the page (see partials/head.php):
- * @var array $settings
- * @var array $scripts
+ * @var array  $settings
+ * @var string $domain
+ * @var array  $scripts
  */
 isset($settings) || exit; // opened directly in a browser: show nothing
 ?>
 
 		<footer class="site-footer">
 			<p>
-				<a href="https://dfault.it/" target="_blank" title="D-FAULT PENDING">D-FAULT PARKED</a><br>
+				<?= site_link('dfault.it', 'D-FAULT PENDING', 'D-FAULT PARKED', $domain) ?><br>
 				<span class="wide-only">Copyright</span> &copy; 2005&ndash;<?= date('Y') ?> &middot; <a href="/" title="<?= e($settings['title']) ?>"><?= e($settings['title']) ?></a><br>
-				<a href="https://dahlskebank.com/" target="_blank" title="Dahlske Bank">Powered by dB</a> /
-				<a href="https://danieldahl.com/" target="_blank" title="Daniel Dahl">Fueled by dD</a> /
-				<a href="https://dxd.no/" target="_blank" title="deus ex Dahl">Pinnacle of dxD</a>
+				<?= site_link('dahlskebank.com', 'Dahlske Bank', 'Powered by dB', $domain) ?> /
+				<?= site_link('danieldahl.com', 'Daniel Dahl', 'Fueled by dD', $domain) ?> /
+				<?= site_link('dxd.no', 'deus ex Dahl', 'Pinnacle of dxD', $domain) ?>
 			</p>
 		</footer>
 

@@ -13,14 +13,22 @@ function check(ok, label) {
 	}
 }
 
-// Run dfault.js in a sandbox with a fake document.
+// Run dfault.js in a sandbox with a fake document and a fake clock.
+// tick(ms) moves the clock, then runs what the page asked setInterval for.
 function run(withCountdown) {
+	let now = 1800000000000;
+	const timers = [];
+	class FakeDate extends Date {
+		static now() {
+			return now;
+		}
+	}
 	const els = {};
 	for (const id of ["days", "hours", "minutes", "seconds"]) els[id] = { textContent: "--" };
 	const ctx = vm.createContext({
 		document: { getElementById: (id) => (withCountdown ? els[id] || null : null) },
-		setInterval: () => 0,
-		Date, Math, String, Number,
+		setInterval: (callback, delay) => timers.push({ callback, delay }),
+		Date: FakeDate, Math, String, Number,
 	});
 	let error = null;
 	try {
@@ -28,7 +36,11 @@ function run(withCountdown) {
 	} catch (e) {
 		error = e;
 	}
-	return { els, ctx, error };
+	const tick = (ms) => {
+		now += ms;
+		for (const timer of timers) timer.callback();
+	};
+	return { els, ctx, error, timers, tick };
 }
 
 // 1. A page with the countdown (index.php)
@@ -41,9 +53,24 @@ for (const id of ["hours", "minutes", "seconds"]) {
 }
 check(vm.runInContext("typeof minDays", a.ctx) === "undefined", "leaks minDays into the page's global scope");
 
-// 2. A page without it (404/403, or a future page)
+// 2. It really counts down
+function secondsLeft(els) {
+	const n = (id) => Number(els[id].textContent);
+	return n("days") * 86400 + n("hours") * 3600 + n("minutes") * 60 + n("seconds");
+}
+check(a.timers.length === 1 && a.timers[0].delay === 1000, "doesn't update once a second");
+const start = secondsLeft(a.els);
+a.tick(1000);
+check(secondsLeft(a.els) === start - 1, "one second later it went from " + start + " to " + secondsLeft(a.els));
+a.tick(86400000);
+check(secondsLeft(a.els) === start - 86401, "a day later it went from " + start + " to " + secondsLeft(a.els));
+a.tick(200 * 86400000);
+check(secondsLeft(a.els) === 0, "past the target it should stop at 0, shows " + secondsLeft(a.els));
+
+// 3. A page without it (404/403, or a future page)
 const b = run(false);
 check(b.error === null, "throws when #days is missing: " + b.error);
+check(b.timers.length === 0, "starts a timer on a page without a countdown");
 
 console.log(failures ? failures + " countdown check(s) failed" : "All countdown checks passed");
 process.exit(failures ? 1 : 0);

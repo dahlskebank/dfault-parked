@@ -7,7 +7,7 @@
 //  Options:
 //    --dump=DIR    also save every rendered page into DIR (for diffing)
 //    --dump-only   only save pages, skip the checks
-//  Exit code 0 = all checks passed, 1 = something failed.
+//  Exit code 0 = all checks passed, 1 = something failed, 2 = wrong options.
 // =====================================================================
 
 $root = dirname(__DIR__) . '/src';
@@ -27,6 +27,11 @@ foreach ($argv as $arg) {
 	}
 }
 
+if ($dumpOnly && !$dump) {
+	fwrite(STDERR, "--dump-only needs --dump=DIR, or there is nowhere to save the pages\n");
+	exit(2);
+}
+
 $checks = 0;
 $failures = 0;
 function check($ok, $label) {
@@ -38,12 +43,10 @@ function check($ok, $label) {
 	}
 }
 
-// Render one page as if the browser sent "Host: $host". Each render runs in
-// its own PHP process, so pages can't leak variables into each other.
-function render($page, $host) {
-	global $root;
-	$code = '$_SERVER["HTTP_HOST"] = $argv[1]; chdir($argv[2]); include $argv[3];';
-	$cmd = [PHP_BINARY, '-d', 'display_errors=stderr', '-d', 'error_reporting=-1', '-r', $code, '--', $host, $root, $page];
+// Run PHP code in its own process, so pages can't leak variables into each
+// other. Returns [what it printed, its error messages].
+function run_php($code, $args) {
+	$cmd = array_merge([PHP_BINARY, '-d', 'display_errors=stderr', '-d', 'error_reporting=-1', '-r', $code, '--'], $args);
 	$proc = proc_open($cmd, [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
 	$out = stream_get_contents($pipes[1]);
 	$err = stream_get_contents($pipes[2]);
@@ -53,11 +56,61 @@ function render($page, $host) {
 	return [$out, trim($err)];
 }
 
+// Render one page as if the browser sent "Host: $host".
+function render($page, $host) {
+	global $root;
+	return run_php('$_SERVER["HTTP_HOST"] = $argv[1]; chdir($argv[2]); include $argv[3];', [$host, $root, $page]);
+}
+
+// Render only the <head>, with this Google Analytics ID in the config.
+function render_head_with_ga($gaId) {
+	global $root;
+	$code = '$_SERVER["HTTP_HOST"] = "kiande.com"; require $argv[1] . "/config.php";
+		$settings["ga_id"] = json_decode($argv[2]);
+		$pageTitle = "Test"; $robots = "noindex"; $isHome = false;
+		require $argv[1] . "/partials/head.php";';
+	return run_php($code, [$root, json_encode($gaId)]);
+}
+
+// Mistakes in one domain's entry that the page itself hides, because a
+// missing or misspelled key silently falls back to $defaults.
+function config_problems($entry, $defaults) {
+	$problems = [];
+	foreach (array_diff(array_keys($entry), array_keys($defaults)) as $key) {
+		$problems[] = "unknown key '$key'";
+	}
+	foreach (['title', 'background_image', 'gradient', 'bg_opacity', 'overlay_opacity'] as $key) {
+		if (!isset($entry[$key])) {
+			$problems[] = "missing '$key'";
+		}
+	}
+	foreach (['bg_opacity', 'overlay_opacity'] as $key) {
+		$v = $entry[$key] ?? 0;
+		if (!(is_int($v) || is_float($v)) || $v < 0 || $v > 1) {
+			$problems[] = "'$key' must be a number from 0 to 1";
+		}
+	}
+	return $problems;
+}
+
+// WCAG contrast between two hex colours, 1 (same) to 21 (black on white).
+function contrast($a, $b) {
+	$light = function ($hex) {
+		$sum = 0;
+		foreach ([1 => 0.2126, 3 => 0.7152, 5 => 0.0722] as $pos => $weight) {
+			$c = hexdec(substr($hex, $pos, 2)) / 255;
+			$sum += $weight * ($c <= 0.03928 ? $c / 12.92 : (($c + 0.055) / 1.055) ** 2.4);
+		}
+		return $sum + 0.05;
+	};
+	return max($light($a), $light($b)) / min($light($a), $light($b));
+}
+
 // Pull the bits we check out of the HTML.
 function inspect($html) {
 	$dom = new DOMDocument();
 	libxml_use_internal_errors(true);
-	$dom->loadHTML($html);
+	$dom->loadHTML($html !== '' ? $html : '<html></html>'); // PHP 8 throws on an empty string
 	libxml_clear_errors();
 	$x = new DOMXPath($dom);
 	$first = function ($query) use ($x) {
@@ -77,6 +130,8 @@ function inspect($html) {
 		'theme'     => $first('//meta[@name="theme-color"]/@content'),
 		'style'     => $first('//head/style'),
 		'h1_count'  => $x->query('//h1')->length,
+		'footer'    => $first('//footer'),
+		'links'     => array_map(function ($a) { return $a->nodeValue; }, iterator_to_array($x->query('//footer//a[@target]/@href'))),
 	];
 }
 
@@ -122,6 +177,12 @@ foreach ($pages as $page => $p) {
 			continue;
 		}
 
+		check($err === '', "$label PHP printed: " . strtok($err, "\n"));
+		check($html !== '', "$label rendered an empty page");
+		if ($html === '') {
+			continue; // nothing to inspect
+		}
+
 		$i     = inspect($html);
 		$known = $key !== null;
 		$s     = $known ? array_merge($defaults, $configs[$key]) : $defaults;
@@ -132,22 +193,32 @@ foreach ($pages as $page => $p) {
 		$wantAccent = strtolower($s['accent']);
 		$wantGrad   = array_map('strtolower', $s['gradient'] ?? []);
 		$wantTheme  = $wantGrad[0] ?? '(no gradient in config)';
+		// Share images carry ?v= too, or link previews could show an old one.
+		$isImg = function ($got) use ($key, $img) {
+			return (bool) preg_match('#^' . preg_quote("https://$key$img", '#') . '\?v=\d+$#', (string) $got);
+		};
 
-		check($err === '', "$label PHP printed: " . strtok($err, "\n"));
 		check($i['title'] === ($known ? "{$s['title']} | {$p['suffix']}" : $p['suffix']), "$label title is '{$i['title']}'");
 		check($i['robots'] === ($known ? $p['robots'] : 'noindex'), "$label robots is '{$i['robots']}'");
 		check($i['canonical'] === ($seo ? $url : null), "$label canonical is '" . ($i['canonical'] ?? 'none') . "'");
 		check($i['og_url'] === ($seo ? $url : null), "$label og:url is '" . ($i['og_url'] ?? 'none') . "'");
 		check($i['og_title'] === ($seo ? $ogT : null), "$label og:title is '" . ($i['og_title'] ?? 'none') . "'");
 		check($i['og_desc'] === ($seo ? $s['og_description'] : null), "$label og:description is '" . ($i['og_desc'] ?? 'none') . "'");
-		check($i['og_image'] === ($seo && $img ? "https://$key$img" : null), "$label og:image is '" . ($i['og_image'] ?? 'none') . "'");
-		check($i['tw_image'] === ($seo && $img ? "https://$key$img" : null), "$label twitter:image is '" . ($i['tw_image'] ?? 'none') . "'");
+		check($seo && $img ? $isImg($i['og_image']) : $i['og_image'] === null, "$label og:image is '" . ($i['og_image'] ?? 'none') . "'");
+		check($seo && $img ? $isImg($i['tw_image']) : $i['tw_image'] === null, "$label twitter:image is '" . ($i['tw_image'] ?? 'none') . "'");
 		check($i['tw_card'] === ($seo ? ($img ? 'summary_large_image' : 'summary') : null), "$label twitter:card is '" . ($i['tw_card'] ?? 'none') . "'");
 		if ($img) {
 			check(strpos((string) $i['style'], $img . '?v=') !== false, "$label background image missing or not cache-busted");
 		}
 		if ($img) {
 			check(is_file($root . $img), "$label background image file missing: $img");
+			check(strpos((string) $i['style'], "--bg-opacity: {$s['bg_opacity']};") !== false, "$label --bg-opacity is not {$s['bg_opacity']}");
+			check(strpos((string) $i['style'], "--overlay-opacity: {$s['overlay_opacity']};") !== false, "$label --overlay-opacity is not {$s['overlay_opacity']}");
+		}
+		// Footer: all four labels everywhere, but no link to the page you're on.
+		foreach (['dfault.it' => 'D-FAULT PARKED', 'dahlskebank.com' => 'Powered by dB', 'danieldahl.com' => 'Fueled by dD', 'dxd.no' => 'Pinnacle of dxD'] as $site => $text) {
+			check(strpos((string) $i['footer'], $text) !== false, "$label footer lacks '$text'");
+			check(in_array("https://$site/", $i['links'], true) === ($key !== $site), "$label footer link to $site: " . ($key === $site ? 'links to itself' : 'missing'));
 		}
 		// The address bar takes the gradient's first colour; text keeps the accent.
 		check($i['theme'] === $wantTheme, "$label theme-color is '{$i['theme']}', expected $wantTheme");
@@ -175,7 +246,7 @@ if (!$dumpOnly) {
 	} else {
 		check(false, 'color_or() is not defined in partials/helpers.php');
 	}
-	if (function_exists('gradient_or')) {
+	if (function_exists('gradient_or') && function_exists('color_or')) { // it calls color_or()
 		$fb = ['#33b7e2', '#5e62b0', '#dc307c'];
 		check(gradient_or(['#A53E1D', '#7e741b'], $fb) === ['#a53e1d', '#7e741b'], 'gradient_or keeps two valid colours, lower-cased');
 		check(gradient_or(['#a53e1d', '#7e741b', '#1b637e', '#3d170b'], $fb) === ['#a53e1d', '#7e741b', '#1b637e', '#3d170b'], 'gradient_or allows four colours');
@@ -187,8 +258,39 @@ if (!$dumpOnly) {
 		check(gradient_or(['#a53e1d', '#7e741b);}body{display:none'], $fb) === $fb, 'gradient_or rejects CSS injection');
 		check(gradient_or(null, $fb) === $fb, 'gradient_or handles a missing value');
 	} else {
-		check(false, 'gradient_or() is not defined in partials/helpers.php');
+		check(false, 'gradient_or() or color_or() is not defined in partials/helpers.php');
 	}
+}
+
+// Every domain's config entry is complete, with no misspelled keys.
+if (!$dumpOnly) {
+	foreach ($configs as $d => $entry) {
+		check(!config_problems($entry, $defaults), "config $d: " . implode(', ', config_problems($entry, $defaults)));
+	}
+	$good = ['title' => 'T', 'background_image' => '/img/t.jpg', 'gradient' => ['#111111', '#222222'], 'bg_opacity' => 0.65, 'overlay_opacity' => 0.00];
+	$bad  = ['gradiant' => ['#111111', '#222222']] + $good;
+	check(config_problems($good, $defaults) === [], 'config_problems accepts a complete entry');
+	check(config_problems($bad, $defaults) === ["unknown key 'gradiant'"], 'config_problems finds a misspelled key');
+	unset($bad['gradiant'], $bad['gradient']);
+	check(config_problems($bad, $defaults) === ["missing 'gradient'"], 'config_problems finds a missing key');
+	check(config_problems(['bg_opacity' => '0,65'] + $good, $defaults) === ["'bg_opacity' must be a number from 0 to 1"], 'config_problems finds a decimal comma');
+	check(config_problems(['overlay_opacity' => 35] + $good, $defaults) === ["'overlay_opacity' must be a number from 0 to 1"], 'config_problems finds a percentage');
+
+	// Unknown hosts show the text right on the default gradient, with no dark
+	// overlay. 4.5 is the WCAG minimum for normal text such as the footer.
+	check(round(contrast('#000000', '#ffffff'), 1) === 21.0, 'contrast() of black on white is 21');
+	foreach ($defaults['gradient'] as $colour) {
+		$ratio = round(contrast($defaults['accent'], $colour), 2);
+		check($ratio >= 4.5, "default gradient $colour: amber text has contrast $ratio, needs 4.5");
+	}
+
+	// Google Analytics loads only when there is an ID.
+	foreach ([null, ''] as $off) {
+		[$html, $err] = render_head_with_ga($off);
+		check($err === '' && stripos($html, 'gtag') === false, 'ga_id ' . var_export($off, true) . " must turn Analytics off. $err");
+	}
+	[$html, $err] = render_head_with_ga('G-TEST123');
+	check(strpos($html, 'gtag/js?id=G-TEST123"') !== false && strpos($html, "gtag('config', \"G-TEST123\")") !== false, 'a real ga_id loads Analytics');
 }
 
 // 3. Literal spot checks, so a bug in the merge logic can't hide behind

@@ -18,6 +18,15 @@ function asset($path) {
 	return is_file($file) ? $path . '?v=' . filemtime($file) : $path;
 }
 
+// site_link(): a footer link to one of Daniel's sites. On that site itself
+// it's plain text, because the link would only open the same page again.
+function site_link($site, $title, $label, $domain) {
+	if ($site === $domain) {
+		return e($label);
+	}
+	return '<a href="https://' . e($site) . '/" target="_blank" title="' . e($title) . '">' . e($label) . '</a>';
+}
+
 // color_or(): return $value as a lowercase 6-digit hex colour ('#a1b2c3'),
 // or $fallback if it isn't one. The result is printed inside CSS, so
 // anything else (typos, colour names, injected CSS) is rejected.

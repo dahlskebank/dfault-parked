@@ -41,9 +41,9 @@ body {
 	font-size: 1rem;
 	line-height: 1.5;
 	color: var(--text);
-	/* This domain's gradient (set in head.php); Quartz's as the fallback */
-	background-color: #686dc3;
-	background-image: var(--bg-gradient, linear-gradient(90deg, #33b7e2, #5e62b0, #dc307c));
+	/* This domain's gradient (set in head.php); the default as the fallback */
+	background-color: #383b75;
+	background-image: var(--bg-gradient, linear-gradient(90deg, #115b74, #383b75, #9d1b55));
 	-webkit-text-size-adjust: 100%;
 }
 

@@ -1,6 +1,6 @@
 /*
  * ============================================================
- *  CLEAN BUILD OUTPUT  —  scripts/clean.js   (npm run clean)
+ *  CLEAN BUILD OUTPUT  —  scripts/clean.js   (run by npm run build)
  * ============================================================
  *
  *  Deletes _site/ so every `npm run build` starts from nothing.

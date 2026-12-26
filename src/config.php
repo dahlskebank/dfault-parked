@@ -29,10 +29,10 @@ $defaults = [
 	'bg_opacity'       => 0.50,      // opacity of the whole image layer
 	'overlay_opacity'  => 0.35,      // black overlay on top of the image
 	'accent'           => '#ffc107', // text highlight: dfault "construction" amber
-	'gradient'         => ['#33b7e2', '#5e62b0', '#dc307c'], // 2–4 colours behind the image (this one is Quartz's)
+	'gradient'         => ['#115b74', '#383b75', '#9d1b55'], // 2–4 colours behind the image (Quartz's, darkened so amber stays readable without an image)
 	'og_title'         => null,      // null = use title
 	'og_description'   => 'D-FAULT PARKED',
-	'ga_id'            => '',        // Google Analytics ID, '' = off
+	'ga_id'            => '',        // Google Analytics ID, '' or null = off
 ];
 
 // ---------------------------------------------------------------------
